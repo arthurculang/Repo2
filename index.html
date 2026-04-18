@@ -1,0 +1,996 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0c">
+<title>Fractal Sculptor</title>
+<style>
+  :root {
+    --bg: #0a0a0c;
+    --bg2: #111115;
+    --panel: #16161bcc;
+    --panel-solid: #16161b;
+    --ink: #e8e8ee;
+    --ink-dim: #9a9aa6;
+    --line: #2a2a33;
+    --accent: #f4a261;
+    --accent2: #e76f51;
+    --ok: #7fd1a0;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    font-size: 14px;
+    overflow: hidden;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+  #viewer {
+    position: fixed;
+    inset: 0;
+    touch-action: none;
+    background: radial-gradient(ellipse at center, #1a1a22 0%, #050507 75%);
+  }
+  #viewer canvas { display: block; touch-action: none; }
+
+  #panel {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 320px;
+    padding: 14px 14px 18px;
+    background: var(--panel);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-right: 1px solid var(--line);
+    overflow-y: auto;
+    overflow-x: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: max(14px, env(safe-area-inset-top));
+    padding-bottom: max(18px, env(safe-area-inset-bottom));
+    padding-left: max(14px, env(safe-area-inset-left));
+  }
+
+  button {
+    -webkit-appearance: none; appearance: none;
+    font: inherit; color: inherit;
+    background: #1e1e26;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px 14px;
+    cursor: pointer;
+    transition: transform 0.08s, background 0.15s, border-color 0.15s;
+    touch-action: manipulation;
+  }
+  button:active { transform: scale(0.98); }
+  button.primary {
+    background: linear-gradient(180deg, var(--accent) 0%, var(--accent2) 100%);
+    color: #1a0f06;
+    border-color: transparent;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    padding: 14px 14px;
+    font-size: 15px;
+    box-shadow: 0 6px 18px -8px var(--accent2);
+  }
+  button.ghost { background: transparent; color: var(--ink-dim); }
+  button.ghost:hover { color: var(--ink); border-color: #3a3a46; }
+
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+
+  .slider-group { display: flex; flex-direction: column; gap: 9px; }
+
+  .slider {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 10px;
+    background: #12121a;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  .slider .label {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 11px;
+    color: var(--ink-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+  .slider .value {
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  .slider input[type=range] {
+    -webkit-appearance: none; appearance: none;
+    width: 100%; height: 22px;
+    background: transparent;
+    margin: 0;
+  }
+  .slider input[type=range]::-webkit-slider-runnable-track {
+    height: 3px; background: #2a2a33; border-radius: 2px;
+  }
+  .slider input[type=range]::-moz-range-track {
+    height: 3px; background: #2a2a33; border-radius: 2px;
+  }
+  .slider input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 18px; height: 18px; border-radius: 50%;
+    background: var(--accent); margin-top: -8px;
+    border: 2px solid #1a0f06;
+  }
+  .slider input[type=range]::-moz-range-thumb {
+    width: 18px; height: 18px; border-radius: 50%;
+    background: var(--accent); border: 2px solid #1a0f06;
+  }
+
+  .segctl {
+    display: flex; gap: 0;
+    background: #12121a;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 3px;
+  }
+  .segctl button {
+    flex: 1;
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    padding: 7px 4px;
+    color: var(--ink-dim);
+    font-size: 12px;
+  }
+  .segctl button.on {
+    background: #2a2a36;
+    color: var(--ink);
+  }
+
+  .seed-row {
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 10px;
+    background: #12121a;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font-size: 12px;
+  }
+  .seed-row .lab { color: var(--ink-dim); text-transform: uppercase; letter-spacing: 0.08em; font-size: 11px; }
+  .seed-row .val { flex: 1; text-align: right; font-variant-numeric: tabular-nums; color: var(--accent); }
+
+  .version {
+    margin-top: auto;
+    padding-top: 10px;
+    font-size: 10px;
+    color: var(--ink-dim);
+    text-align: center;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    opacity: 0.6;
+  }
+
+  .status {
+    position: fixed;
+    top: 12px; right: 12px;
+    padding: 6px 10px;
+    background: var(--panel);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    font-size: 11px;
+    color: var(--ink-dim);
+    pointer-events: none;
+    font-variant-numeric: tabular-nums;
+  }
+  .status.hidden { display: none; }
+
+  /* Narrow screens: bottom sheet */
+  @media (max-width: 720px) {
+    #panel {
+      left: 0; right: 0; bottom: 0; top: auto; width: auto;
+      max-height: 58vh;
+      border-right: none;
+      border-top: 1px solid var(--line);
+      border-radius: 18px 18px 0 0;
+      padding: 10px 12px 14px;
+      padding-bottom: max(14px, env(safe-area-inset-bottom));
+    }
+    #panel::before {
+      content: "";
+      display: block;
+      width: 36px; height: 4px;
+      background: #3a3a46;
+      border-radius: 2px;
+      margin: 2px auto 8px;
+    }
+    .version { padding-top: 6px; }
+  }
+</style>
+</head>
+<body>
+<div id="viewer"></div>
+<aside id="panel"></aside>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
+
+const VERSION = 'v0.1.0';
+
+/* ---------- Seeded RNG (mulberry32) ---------- */
+function rngFromSeed(seed) {
+  let t = seed >>> 0;
+  return function() {
+    t = (t + 0x6D2B79F5) >>> 0;
+    let r = t;
+    r = Math.imul(r ^ (r >>> 15), r | 1);
+    r ^= r + Math.imul(r ^ (r >>> 7), r | 61);
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rand = (rng, a, b) => a + (b - a) * rng();
+const randi = (rng, a, b) => Math.floor(rand(rng, a, b + 1));
+const pick = (rng, arr) => arr[Math.floor(rng() * arr.length)];
+
+/* ---------- Parameter schema ---------- */
+const PARAMS = [
+  { key: 'depth',       label: 'Recursion Depth',  min: 3,    max: 7,    step: 1,   def: 5,   fmt: v => v.toFixed(0) },
+  { key: 'branches',    label: 'Branches / Node',  min: 2,    max: 4,    step: 1,   def: 3,   fmt: v => v.toFixed(0) },
+  { key: 'spread',      label: 'Branch Angle',     min: 18,   max: 70,   step: 1,   def: 42,  fmt: v => v.toFixed(0) + '°' },
+  { key: 'taper',       label: 'Taper',            min: 0.55, max: 0.88, step: 0.01,def: 0.72,fmt: v => v.toFixed(2) },
+  { key: 'length',      label: 'Segment Length',   min: 0.6,  max: 1.6,  step: 0.02,def: 1.0, fmt: v => v.toFixed(2) },
+  { key: 'radius',      label: 'Base Thickness',   min: 0.08, max: 0.28, step: 0.005,def:0.16,fmt: v => v.toFixed(3) },
+  { key: 'twist',       label: 'Helical Twist',    min: 0,    max: 120,  step: 1,   def: 35,  fmt: v => v.toFixed(0) + '°' },
+  { key: 'rings',       label: 'Interlock Rings',  min: 0,    max: 14,   step: 1,   def: 6,   fmt: v => v.toFixed(0) },
+  { key: 'polys',       label: 'Polyhedral Accents', min: 0,  max: 1,    step: 0.01,def: 0.55,fmt: v => Math.round(v*100) + '%' },
+  { key: 'organic',     label: 'Organic Bulge',    min: 0,    max: 1,    step: 0.01,def: 0.45,fmt: v => Math.round(v*100) + '%' },
+  { key: 'ringTube',    label: 'Ring Tube',        min: 0.4,  max: 1.2,  step: 0.02,def: 0.75,fmt: v => v.toFixed(2) },
+  { key: 'ringSize',    label: 'Ring Size',        min: 0.7,  max: 1.6,  step: 0.02,def: 1.05,fmt: v => v.toFixed(2) },
+];
+
+const SYMMETRY_MODES = ['none', 'bilateral', 'radial2', 'radial3', 'radial4', 'radial5', 'radial6'];
+
+function defaultParams() {
+  const p = {};
+  for (const d of PARAMS) p[d.key] = d.def;
+  p.symmetry = 'none';
+  p.seed = 1;
+  return p;
+}
+
+function randomizeParams(rng) {
+  const p = {};
+  for (const d of PARAMS) {
+    let v = rand(rng, d.min, d.max);
+    if (d.step >= 1) v = Math.round(v);
+    else v = Math.round(v / d.step) * d.step;
+    p[d.key] = v;
+  }
+  p.symmetry = rng() < 0.35 ? pick(rng, SYMMETRY_MODES) : 'none';
+  return p;
+}
+
+/* ---------- Geometry builders ---------- */
+// Thin wrappers that return merge-ready BufferGeometries already transformed.
+
+const _m4 = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _up = new THREE.Vector3(0, 1, 0);
+
+function makeSegment(a, b, ra, rb, radialSeg = 10) {
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const len = dir.length();
+  if (len < 1e-5) return null;
+  dir.normalize();
+  // openEnded=false so caps form solid joints where spheres cover any gaps.
+  const geo = new THREE.CylinderGeometry(rb, ra, len, radialSeg, 1, false);
+  geo.translate(0, len / 2, 0);
+  _q.setFromUnitVectors(_up, dir);
+  _m4.compose(a, _q, new THREE.Vector3(1, 1, 1));
+  geo.applyMatrix4(_m4);
+  return geo;
+}
+
+function makeBall(center, radius, detail = 1) {
+  const geo = new THREE.IcosahedronGeometry(radius, detail);
+  geo.translate(center.x, center.y, center.z);
+  return geo;
+}
+
+function makeTorus(center, axis, R, r, tubeSeg = 8, radial = 24) {
+  const geo = new THREE.TorusGeometry(R, r, tubeSeg, radial);
+  // Torus default axis is +Z; rotate so its axis matches `axis`.
+  const axN = axis.clone().normalize();
+  _q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), axN);
+  _m4.compose(center, _q, new THREE.Vector3(1, 1, 1));
+  geo.applyMatrix4(_m4);
+  return geo;
+}
+
+function makePolyhedron(rng, center, size, axis) {
+  let geo;
+  const pickType = rng();
+  if (pickType < 0.3) geo = new THREE.OctahedronGeometry(size, 0);
+  else if (pickType < 0.55) geo = new THREE.TetrahedronGeometry(size, 0);
+  else if (pickType < 0.8) geo = new THREE.IcosahedronGeometry(size, 0);
+  else geo = new THREE.DodecahedronGeometry(size, 0);
+  // Random rotation, then align one axis roughly with the branch direction.
+  const ax = axis ? axis.clone().normalize() : new THREE.Vector3(0, 1, 0);
+  const tilt = new THREE.Quaternion().setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0), ax
+  );
+  const spin = new THREE.Quaternion().setFromAxisAngle(
+    new THREE.Vector3(rng() - 0.5, rng() - 0.5, rng() - 0.5).normalize(),
+    rng() * Math.PI * 2
+  );
+  tilt.multiply(spin);
+  _m4.compose(center, tilt, new THREE.Vector3(1, 1, 1));
+  geo.applyMatrix4(_m4);
+  return geo;
+}
+
+function makeSpike(base, tip, r0) {
+  const dir = new THREE.Vector3().subVectors(tip, base);
+  const len = dir.length();
+  if (len < 1e-5) return null;
+  dir.normalize();
+  const geo = new THREE.ConeGeometry(r0, len, 6, 1, false);
+  geo.translate(0, len / 2, 0);
+  _q.setFromUnitVectors(_up, dir);
+  _m4.compose(base, _q, new THREE.Vector3(1, 1, 1));
+  geo.applyMatrix4(_m4);
+  return geo;
+}
+
+/* ---------- Direction helpers ---------- */
+function rotateAround(v, axis, angle) {
+  return v.clone().applyAxisAngle(axis.clone().normalize(), angle);
+}
+function orthonormal(dir) {
+  const d = dir.clone().normalize();
+  const ref = Math.abs(d.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+  const a = new THREE.Vector3().crossVectors(d, ref).normalize();
+  const b = new THREE.Vector3().crossVectors(d, a).normalize();
+  return { a, b };
+}
+
+/* ---------- Sculpture generator ----------
+ * Grows a recursive skeleton of connected cylinders + joint spheres.
+ * Records candidate segments for ring capture: a segment is capture-able
+ * if it starts from a wide joint and ends in multiple diverging children
+ * whose spread exceeds the ring's inner radius.
+ */
+class Sculptor {
+  constructor(params) {
+    this.params = params;
+    this.rng = rngFromSeed(params.seed);
+    this.geos = [];                 // array of BufferGeometry (all connected mass)
+    this.segments = [];             // { a, b, radius, childSpread, parentRadius, depth }
+    this.ringGeos = [];             // separate so we can merge non-touching
+  }
+
+  addGeo(g) { if (g) this.geos.push(g); }
+
+  grow(origin, direction, radius, depth, parentRadius) {
+    const p = this.params;
+    // Joint sphere covers any tiny seam at branch junctions.
+    this.addGeo(makeBall(origin, radius * 1.05, depth < 2 ? 2 : 1));
+
+    // Segment length with mild fractal scaling.
+    const baseLen = 1.2 * p.length * Math.pow(0.92, depth);
+    const len = baseLen * rand(this.rng, 0.85, 1.15);
+
+    // Perturb direction slightly for organic feel + helical twist.
+    const twist = THREE.MathUtils.degToRad(p.twist) * (depth + 1) * 0.25;
+    const { a: axA, b: axB } = orthonormal(direction);
+    const jittered = direction.clone()
+      .addScaledVector(axA, (this.rng() - 0.5) * 0.15)
+      .addScaledVector(axB, (this.rng() - 0.5) * 0.15)
+      .normalize();
+    const twisted = rotateAround(jittered, direction, twist);
+
+    const end = origin.clone().addScaledVector(twisted, len);
+    const tipRadius = radius * p.taper;
+
+    // Main segment cylinder.
+    this.addGeo(makeSegment(origin, end, radius, tipRadius, depth === 0 ? 14 : 10));
+
+    // Organic bulge: occasional mid-segment swelling.
+    if (p.organic > 0 && this.rng() < p.organic * 0.6 && depth > 0) {
+      const mid = origin.clone().lerp(end, 0.5);
+      this.addGeo(makeBall(mid, radius * rand(this.rng, 1.15, 1.45), 1));
+    }
+
+    // Hard polyhedral accent at mid segment sometimes.
+    if (p.polys > 0 && this.rng() < p.polys * 0.25 && depth >= 1) {
+      const t = rand(this.rng, 0.25, 0.75);
+      const at = origin.clone().lerp(end, t);
+      const sz = radius * rand(this.rng, 1.4, 2.1);
+      this.addGeo(makePolyhedron(this.rng, at, sz, twisted));
+    }
+
+    // Record the segment for potential ring capture.
+    const seg = { a: origin.clone(), b: end.clone(), radius, tipRadius, depth,
+                  parentRadius: parentRadius || radius * 1.3, childSpread: 0, dir: twisted.clone() };
+    this.segments.push(seg);
+
+    // Recurse.
+    if (depth >= p.depth - 1) {
+      // Terminal: cap with a polyhedron or small spike cluster.
+      if (this.rng() < 0.6) {
+        this.addGeo(makePolyhedron(this.rng, end, tipRadius * 2.2, twisted));
+      } else {
+        this.addGeo(makeBall(end, tipRadius * 1.4));
+        const n = randi(this.rng, 2, 4);
+        for (let i = 0; i < n; i++) {
+          const off = orthonormal(twisted);
+          const d = twisted.clone()
+            .addScaledVector(off.a, Math.cos(2 * Math.PI * i / n))
+            .addScaledVector(off.b, Math.sin(2 * Math.PI * i / n))
+            .normalize();
+          const tip = end.clone().addScaledVector(d, tipRadius * rand(this.rng, 2.5, 4));
+          this.addGeo(makeSpike(end, tip, tipRadius * 0.6));
+        }
+      }
+      return;
+    }
+
+    const nBranches = Math.max(2, Math.round(p.branches + (this.rng() - 0.5)));
+    const spreadRad = THREE.MathUtils.degToRad(p.spread);
+    const { a: axA2, b: axB2 } = orthonormal(twisted);
+    let maxChildSpread = 0;
+    for (let i = 0; i < nBranches; i++) {
+      const phi = (i / nBranches) * Math.PI * 2 + this.rng() * 0.4;
+      const theta = spreadRad * rand(this.rng, 0.7, 1.15);
+      const childDir = twisted.clone()
+        .multiplyScalar(Math.cos(theta))
+        .addScaledVector(axA2, Math.sin(theta) * Math.cos(phi))
+        .addScaledVector(axB2, Math.sin(theta) * Math.sin(phi))
+        .normalize();
+      // Track lateral spread for ring capture check.
+      const lateral = Math.sin(theta);
+      if (lateral > maxChildSpread) maxChildSpread = lateral;
+
+      // Occasionally skip a branch to avoid uniform fans.
+      if (this.rng() < 0.15 && nBranches > 2) continue;
+
+      this.grow(end, childDir, tipRadius, depth + 1, radius);
+    }
+    seg.childSpread = maxChildSpread;
+  }
+
+  /* Place rings threaded through qualifying segments.
+   * Capture condition: the ring's inner (hole) radius must be
+   *   - greater than the branch radius at the placement point (so it doesn't clip),
+   *   - less than the parent joint's radius (blocks sliding off base side),
+   *   - less than the child spread distance at the tip (blocks sliding off tip side).
+   */
+  placeRings() {
+    const p = this.params;
+    if (p.rings <= 0) return;
+    const candidates = this.segments.filter(s =>
+      s.depth >= 1 && s.depth <= p.depth - 2 && s.childSpread > 0
+    );
+    if (candidates.length === 0) return;
+
+    // Shuffle candidates deterministically and walk until we have enough.
+    for (let i = candidates.length - 1; i > 0; i--) {
+      const j = Math.floor(this.rng() * (i + 1));
+      [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+    }
+
+    let placed = 0;
+    for (const s of candidates) {
+      if (placed >= p.rings) break;
+
+      const segLen = s.a.distanceTo(s.b);
+      if (segLen < 0.3) continue;
+
+      // Desired ring sizing in absolute units.
+      const avgR = (s.radius + s.tipRadius) * 0.5;
+      const R = avgR * (2.6 + p.ringSize * 2.0); // major radius
+      const r = avgR * p.ringTube * 0.9;         // tube radius
+      const holeR = R - r;                        // inner radius of hole
+
+      // Parent joint blocks base side: parent joint geometry has ~parentRadius * 1.05
+      const parentBlockR = s.parentRadius * 1.05;
+      if (parentBlockR <= holeR * 1.02) continue;
+
+      // Child spread at distance ~segLen past the tip must exceed hole.
+      // childSpread stored as sin(theta); spread distance ~= tipLen * childSpread.
+      // Use the next-level expected length to estimate.
+      const nextLen = 1.2 * p.length * Math.pow(0.92, s.depth + 1);
+      const spreadAtTip = nextLen * s.childSpread;
+      if (spreadAtTip <= holeR * 1.05) continue;
+
+      // Clear geometry overlap: hole must be larger than local branch radius.
+      if (holeR <= s.radius * 1.25) continue;
+
+      // Position mid-ish along segment, biased toward tip (more dramatic).
+      const t = rand(this.rng, 0.55, 0.78);
+      const center = s.a.clone().lerp(s.b, t);
+      const axis = s.dir.clone().normalize();
+
+      const ringGeo = makeTorus(center, axis, R, r, 10, 28);
+      this.ringGeos.push(ringGeo);
+      placed++;
+    }
+  }
+
+  /* Apply symmetry by duplicating the geometry list. Rings are duplicated
+   * but remain captured because each mirrored sculpture carries its own
+   * capturing branches. */
+  applySymmetry() {
+    const mode = this.params.symmetry;
+    if (mode === 'none') return;
+
+    const clone = (geo, matrix) => {
+      const g = geo.clone();
+      g.applyMatrix4(matrix);
+      return g;
+    };
+
+    if (mode === 'bilateral') {
+      const M = new THREE.Matrix4().makeScale(-1, 1, 1);
+      const dup = [];
+      const dupR = [];
+      for (const g of this.geos) dup.push(clone(g, M));
+      for (const g of this.ringGeos) dupR.push(clone(g, M));
+      // Flip winding order of mirrored geometries.
+      for (const g of dup) flipGeo(g);
+      for (const g of dupR) flipGeo(g);
+      this.geos.push(...dup);
+      this.ringGeos.push(...dupR);
+      // Connect the two halves: add a central spine sphere cluster.
+      this.geos.push(makeBall(new THREE.Vector3(0, 0, 0), this.params.radius * 1.8, 2));
+      return;
+    }
+
+    if (mode.startsWith('radial')) {
+      const n = parseInt(mode.slice(6), 10);
+      const baseGeos = this.geos.slice();
+      const baseRings = this.ringGeos.slice();
+      for (let i = 1; i < n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        const M = new THREE.Matrix4().makeRotationY(a);
+        for (const g of baseGeos) this.geos.push(clone(g, M));
+        for (const g of baseRings) this.ringGeos.push(clone(g, M));
+      }
+      // Central connecting column ensures all radial copies share a hub.
+      this.geos.push(makeBall(new THREE.Vector3(0, 0, 0), this.params.radius * 2.0, 2));
+    }
+  }
+
+  build() {
+    const p = this.params;
+    // Root: start slightly below origin, grow upward with tilted first branch.
+    const origin = new THREE.Vector3(0, -0.2, 0);
+    const dir = new THREE.Vector3(0, 1, 0);
+    this.grow(origin, dir, p.radius, 0, p.radius * 1.4);
+
+    // Optional downward root branches for visual balance.
+    if (this.rng() < 0.6) {
+      const n = randi(this.rng, 1, 3);
+      for (let i = 0; i < n; i++) {
+        const phi = (i / n) * Math.PI * 2 + this.rng() * 0.3;
+        const d = new THREE.Vector3(Math.cos(phi), -rand(this.rng, 0.3, 0.7), Math.sin(phi)).normalize();
+        this.grow(origin, d, p.radius * 0.85, 1, p.radius * 1.2);
+      }
+    }
+
+    this.placeRings();
+    this.applySymmetry();
+
+    // Merge main mass.
+    const mainGeos = this.geos.filter(g => g && g.attributes && g.attributes.position);
+    for (const g of mainGeos) {
+      if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]);
+      // Strip any non-common attributes so merge succeeds.
+      for (const k of Object.keys(g.attributes)) {
+        if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+      }
+      if (!g.attributes.normal) g.computeVertexNormals();
+    }
+    const main = BufferGeometryUtils.mergeGeometries(mainGeos, false);
+    main.computeVertexNormals();
+
+    // Rings kept as a separate (but also merged) geometry so they remain
+    // topologically disjoint islands — they're mechanically captured by the
+    // surrounding branches, but shouldn't fuse into them.
+    let rings = null;
+    if (this.ringGeos.length > 0) {
+      const rg = this.ringGeos.filter(g => g && g.attributes && g.attributes.position);
+      for (const g of rg) {
+        if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]);
+        for (const k of Object.keys(g.attributes)) {
+          if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+        }
+        if (!g.attributes.normal) g.computeVertexNormals();
+      }
+      rings = BufferGeometryUtils.mergeGeometries(rg, false);
+      rings.computeVertexNormals();
+    }
+    return { main, rings, segCount: this.segments.length, ringCount: this.ringGeos.length };
+  }
+}
+
+// Flip triangle winding for mirrored geometries so normals stay outward.
+function flipGeo(g) {
+  if (!g.index) return;
+  const arr = g.index.array;
+  for (let i = 0; i < arr.length; i += 3) {
+    const t = arr[i + 1]; arr[i + 1] = arr[i + 2]; arr[i + 2] = t;
+  }
+  g.index.needsUpdate = true;
+  g.computeVertexNormals();
+}
+
+/* ---------- Scene / Viewer ---------- */
+class Viewer {
+  constructor(container) {
+    this.container = container;
+    this.scene = new THREE.Scene();
+    this.scene.background = null;
+
+    const w = container.clientWidth || window.innerWidth;
+    const h = container.clientHeight || window.innerHeight;
+    this.camera = new THREE.PerspectiveCamera(42, w / h, 0.05, 400);
+    this.camera.position.set(5, 3.5, 7);
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(w, h, false);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    container.appendChild(this.renderer.domElement);
+
+    // Lighting: key + rim + warm fill, to sell the metallic surface.
+    const key = new THREE.DirectionalLight(0xfff2d9, 3.2);
+    key.position.set(6, 9, 5);
+    this.scene.add(key);
+    const rim = new THREE.DirectionalLight(0x7aa2ff, 1.4);
+    rim.position.set(-6, 4, -4);
+    this.scene.add(rim);
+    const fill = new THREE.DirectionalLight(0xff9e5c, 0.8);
+    fill.position.set(2, -5, 3);
+    this.scene.add(fill);
+    this.scene.add(new THREE.AmbientLight(0x404050, 0.9));
+
+    // Gradient-ish environment via a simple hemisphere for PBR reflections.
+    const hemi = new THREE.HemisphereLight(0xbfc6d6, 0x2a1a10, 0.6);
+    this.scene.add(hemi);
+
+    // Ground shadow catcher disabled — sculpture floats in dark gradient BG.
+
+    // Controls.
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.08;
+    this.controls.rotateSpeed = 0.9;
+    this.controls.zoomSpeed = 0.9;
+    this.controls.panSpeed = 0.7;
+    this.controls.screenSpacePanning = true;
+    this.controls.minDistance = 0.5;
+    this.controls.maxDistance = 80;
+    this.controls.target.set(0, 0.6, 0);
+    // Touch: one-finger rotate, two-finger dolly+pan.
+    this.controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
+
+    // Materials: two closely-matched metallic looks so rings read as a
+    // separate part visually (different hue) while still metal.
+    this.matMain = new THREE.MeshStandardMaterial({
+      color: 0xd6d0c4,
+      metalness: 0.9,
+      roughness: 0.28,
+      flatShading: false,
+    });
+    this.matRings = new THREE.MeshStandardMaterial({
+      color: 0xc9a46b,
+      metalness: 0.95,
+      roughness: 0.22,
+      flatShading: false,
+    });
+
+    this.group = new THREE.Group();
+    this.scene.add(this.group);
+
+    this._resize = this.onResize.bind(this);
+    window.addEventListener('resize', this._resize);
+    window.addEventListener('orientationchange', this._resize);
+
+    this._tick = this._tick.bind(this);
+    requestAnimationFrame(this._tick);
+  }
+
+  onResize() {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h, false);
+  }
+
+  _tick() {
+    this.controls.update();
+    this.renderer.render(this.scene, this.camera);
+    requestAnimationFrame(this._tick);
+  }
+
+  setSculpture({ main, rings }) {
+    // Dispose previous.
+    while (this.group.children.length) {
+      const c = this.group.children.pop();
+      if (c.geometry) c.geometry.dispose();
+    }
+    const m1 = new THREE.Mesh(main, this.matMain);
+    this.group.add(m1);
+    if (rings) {
+      const m2 = new THREE.Mesh(rings, this.matRings);
+      this.group.add(m2);
+    }
+
+    // Center and frame.
+    const bb = new THREE.Box3().setFromObject(this.group);
+    const size = new THREE.Vector3();
+    bb.getSize(size);
+    const center = new THREE.Vector3();
+    bb.getCenter(center);
+    this.group.position.sub(center);
+    // Recompute bbox after centering.
+    bb.setFromObject(this.group);
+    bb.getSize(size);
+
+    const maxDim = Math.max(size.x, size.y, size.z);
+    const fitDist = maxDim / (2 * Math.tan((Math.PI * this.camera.fov) / 360)) * 1.35;
+    const dir = new THREE.Vector3(0.8, 0.55, 1).normalize();
+    this.camera.position.copy(dir.multiplyScalar(fitDist));
+    this.controls.target.set(0, 0, 0);
+    this.camera.near = Math.max(0.01, fitDist / 500);
+    this.camera.far = fitDist * 20;
+    this.camera.updateProjectionMatrix();
+    this.controls.update();
+  }
+
+  exportSTL() {
+    const exporter = new STLExporter();
+    return exporter.parse(this.group, { binary: true });
+  }
+}
+
+/* ---------- UI ---------- */
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') e.className = v;
+    else if (k === 'style') e.style.cssText = v;
+    else if (k.startsWith('on') && typeof v === 'function') {
+      e.addEventListener(k.slice(2).toLowerCase(), v, { passive: false });
+    } else e.setAttribute(k, v);
+  }
+  for (const kid of kids) {
+    if (kid == null) continue;
+    e.appendChild(typeof kid === 'string' ? document.createTextNode(kid) : kid);
+  }
+  return e;
+}
+
+class UI {
+  constructor(root, state, onChange) {
+    this.root = root;
+    this.state = state;
+    this.onChange = onChange;
+    this.valueEls = {};
+    this.inputEls = {};
+    this.symmBtns = {};
+    this.build();
+  }
+
+  build() {
+    const r = this.root;
+    r.innerHTML = '';
+
+    this.newBtn = el('button', { class: 'primary' }, 'New Creature');
+    this.newBtn.addEventListener('click', () => this.onChange({ type: 'new' }));
+    r.appendChild(this.newBtn);
+
+    this.seedRow = el('div', { class: 'seed-row' },
+      el('span', { class: 'lab' }, 'Seed'),
+      el('span', { class: 'val', id: 'seed-val' }, String(this.state.params.seed))
+    );
+    r.appendChild(this.seedRow);
+
+    // Symmetry segmented control.
+    const symWrap = el('div', { class: 'slider' },
+      el('div', { class: 'label' }, el('span', {}, 'Symmetry'),
+        el('span', { class: 'value', id: 'sym-val' }, this.state.params.symmetry))
+    );
+    const seg = el('div', { class: 'segctl' });
+    const short = { none: '—', bilateral: 'Bi', radial2: 'R2', radial3: 'R3',
+                    radial4: 'R4', radial5: 'R5', radial6: 'R6' };
+    for (const m of SYMMETRY_MODES) {
+      const b = el('button', {}, short[m]);
+      b.addEventListener('click', () => {
+        this.state.params.symmetry = m;
+        this.refreshSymm();
+        this.onChange({ type: 'params' });
+      });
+      this.symmBtns[m] = b;
+      seg.appendChild(b);
+    }
+    symWrap.appendChild(seg);
+    r.appendChild(symWrap);
+    this.refreshSymm();
+
+    // Sliders.
+    const group = el('div', { class: 'slider-group' });
+    for (const d of PARAMS) {
+      const valEl = el('span', { class: 'value' }, d.fmt(this.state.params[d.key]));
+      const input = el('input', {
+        type: 'range',
+        min: String(d.min), max: String(d.max), step: String(d.step),
+      });
+      input.value = String(this.state.params[d.key]);
+      input.addEventListener('input', () => {
+        const v = parseFloat(input.value);
+        this.state.params[d.key] = v;
+        valEl.textContent = d.fmt(v);
+      });
+      input.addEventListener('change', () => this.onChange({ type: 'params' }));
+      this.inputEls[d.key] = input;
+      this.valueEls[d.key] = valEl;
+
+      const s = el('div', { class: 'slider' },
+        el('div', { class: 'label' }, el('span', {}, d.label), valEl),
+        input
+      );
+      group.appendChild(s);
+    }
+    r.appendChild(group);
+
+    // Download + Reset row.
+    const row = el('div', { class: 'row' });
+    this.dlBtn = el('button', {}, 'Download STL');
+    this.dlBtn.addEventListener('click', () => this.onChange({ type: 'download' }));
+    this.resetBtn = el('button', { class: 'ghost' }, 'Reset');
+    this.resetBtn.addEventListener('click', () => this.onChange({ type: 'reset' }));
+    row.appendChild(this.dlBtn);
+    row.appendChild(this.resetBtn);
+    r.appendChild(row);
+
+    this.versionEl = el('div', { class: 'version' }, `FRACTAL SCULPTOR · ${VERSION}`);
+    r.appendChild(this.versionEl);
+  }
+
+  refreshSymm() {
+    for (const [k, b] of Object.entries(this.symmBtns)) {
+      b.classList.toggle('on', k === this.state.params.symmetry);
+    }
+    const sv = document.getElementById('sym-val');
+    if (sv) sv.textContent = this.state.params.symmetry;
+  }
+
+  syncFromState() {
+    for (const d of PARAMS) {
+      const v = this.state.params[d.key];
+      if (this.inputEls[d.key]) this.inputEls[d.key].value = String(v);
+      if (this.valueEls[d.key]) this.valueEls[d.key].textContent = d.fmt(v);
+    }
+    this.refreshSymm();
+    const sEl = document.getElementById('seed-val');
+    if (sEl) sEl.textContent = String(this.state.params.seed);
+  }
+}
+
+/* ---------- Boot / orchestration ---------- */
+const viewer = new Viewer(document.getElementById('viewer'));
+
+const status = el('div', { class: 'status hidden', id: 'status' }, '');
+document.body.appendChild(status);
+function setStatus(msg) {
+  if (!msg) { status.classList.add('hidden'); return; }
+  status.textContent = msg;
+  status.classList.remove('hidden');
+}
+
+const state = { params: defaultParams() };
+// Start with a randomized sculpture so the first load is interesting.
+{
+  const seed = Math.floor(Math.random() * 1e9);
+  const rng = rngFromSeed(seed);
+  state.params = { ...randomizeParams(rng), seed };
+}
+
+async function regenerate() {
+  setStatus('Growing…');
+  await new Promise(r => requestAnimationFrame(r));
+  try {
+    const s = new Sculptor(state.params);
+    const res = s.build();
+    viewer.setSculpture(res);
+    setStatus(`${res.segCount} branches · ${res.ringCount} rings`);
+    setTimeout(() => setStatus(''), 1600);
+  } catch (err) {
+    console.error(err);
+    setStatus('Error: ' + err.message);
+  }
+}
+
+function downloadSTL() {
+  setStatus('Exporting STL…');
+  requestAnimationFrame(() => {
+    try {
+      const data = viewer.exportSTL();
+      const blob = new Blob([data], { type: 'application/sla' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const fname = `fractal-${state.params.seed}.stl`;
+      a.href = url;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }, 2000);
+      setStatus('Saved ' + fname);
+      setTimeout(() => setStatus(''), 1800);
+    } catch (err) {
+      console.error(err);
+      setStatus('Export failed: ' + err.message);
+    }
+  });
+}
+
+const ui = new UI(document.getElementById('panel'), state, (ev) => {
+  if (ev.type === 'new') {
+    const seed = Math.floor(Math.random() * 1e9);
+    const rng = rngFromSeed(seed);
+    state.params = { ...randomizeParams(rng), seed };
+    ui.syncFromState();
+    regenerate();
+  } else if (ev.type === 'reset') {
+    state.params = defaultParams();
+    state.params.seed = Math.floor(Math.random() * 1e9);
+    ui.syncFromState();
+    regenerate();
+  } else if (ev.type === 'params') {
+    regenerate();
+  } else if (ev.type === 'download') {
+    downloadSTL();
+  }
+});
+ui.syncFromState();
+regenerate();
+</script>
+</body>
+</html>
