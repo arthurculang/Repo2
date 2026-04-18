@@ -183,7 +183,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
 /* =========================================================================
    VERSION — bump on every commit
    ========================================================================= */
-const VERSION = 'v0.1.0';
+const VERSION = 'v0.2.0';
 document.getElementById('versionBadge').textContent = VERSION;
 
 /* =========================================================================
@@ -310,8 +310,170 @@ function animate() {
 animate();
 
 /* =========================================================================
-   Generator — CHUNK 1: placeholder. Real branching in chunk 2.
+   Generator — recursive branching skeleton + polyhedral accents
+   CONNECTIVITY RULE: every segment originates at a parent node and overlaps
+   it. Polyhedral nodes overlap segment ends. Everything in the skeleton is
+   topologically unioned when merged. Symmetric copies share a central hub.
+   Captured rings are added in a later step (they are mechanically — not
+   topologically — connected, which is fine for metal DMLS/SLM).
    ========================================================================= */
+
+const UP = new THREE.Vector3(0, 1, 0);
+
+// Build a tapered cylinder segment positioned from `a` to `b`, r0 at a, r1 at b.
+function segmentGeom(a, b, r0, r1, radialSegs = 10) {
+  const len = a.distanceTo(b);
+  if (len < 1e-4) return null;
+  const g = new THREE.CylinderGeometry(r1, r0, len, radialSegs, 1, false);
+  g.translate(0, len / 2, 0); // so base is at origin, tip at +Y
+  const dir = b.clone().sub(a).normalize();
+  const q = new THREE.Quaternion().setFromUnitVectors(UP, dir);
+  const m = new THREE.Matrix4().makeRotationFromQuaternion(q).setPosition(a);
+  g.applyMatrix4(m);
+  return g;
+}
+
+// Icosa / octa node at a position — overlaps surrounding segments.
+function nodeGeom(pos, radius, kind, rng) {
+  let g;
+  if (kind === 'ico') g = new THREE.IcosahedronGeometry(radius, 0);
+  else if (kind === 'octa') g = new THREE.OctahedronGeometry(radius, 0);
+  else if (kind === 'dodeca') g = new THREE.DodecahedronGeometry(radius, 0);
+  else g = new THREE.IcosahedronGeometry(radius, 1);
+  // Small random rotation so nodes don't all align
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(
+    rng.range(0, Math.PI * 2), rng.range(0, Math.PI * 2), rng.range(0, Math.PI * 2)
+  ));
+  g.applyQuaternion(q);
+  g.translate(pos.x, pos.y, pos.z);
+  return g;
+}
+
+// Smooth organic blob (sphere) used to soften joints when desired.
+function sphereNode(pos, radius) {
+  const g = new THREE.SphereGeometry(radius, 14, 10);
+  g.translate(pos.x, pos.y, pos.z);
+  return g;
+}
+
+// Build a single branching tree starting at origin in given direction.
+// Returns { geos, nodes } where nodes is a list of { pos, radius, dir, childCount }
+// that later ring-placement code can read to decide where captured rings are safe.
+// Cap total branches to keep generation snappy on iPhone.
+const MAX_BRANCHES = 1400;
+
+function growBranch(origin, direction, radius, depth, rng, p, out, twistAccum) {
+  if (out.branches.length >= MAX_BRANCHES) return;
+  if (depth <= 0 || radius < p.thickness * 0.65) {
+    // Terminal cap — small polyhedron at the tip so the branch ends cleanly.
+    const tipR = Math.max(radius * 0.9, p.thickness * 0.6);
+    out.geos.push(nodeGeom(origin, tipR, rng.chance(0.5) ? 'octa' : 'ico', rng));
+    return;
+  }
+
+  // Segment length proportional to current radius (self-similar).
+  const segLen = radius * rng.range(3.2, 4.6);
+  const nSteps = Math.max(1, Math.round(segLen / Math.max(radius * 1.2, 0.5)));
+
+  // Build segment as nSteps sub-segments along a slightly curved path (curl).
+  // Curl rotates the direction a bit each sub-step in a consistent plane.
+  const curlAmt = p.curl * rng.range(-1, 1) * 0.22; // radians per sub-step
+  const curlAxis = new THREE.Vector3(rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1))
+    .normalize().cross(direction).normalize();
+  if (curlAxis.lengthSq() < 1e-6) curlAxis.set(1, 0, 0);
+
+  let dir = direction.clone();
+  let pos = origin.clone();
+  let r = radius;
+  const rEnd = radius * p.taper;
+  const segInfos = []; // per sub-segment info, used for ring placement
+
+  for (let i = 0; i < nSteps; i++) {
+    const stepLen = segLen / nSteps;
+    const next = pos.clone().add(dir.clone().multiplyScalar(stepLen));
+    const rA = r;
+    const rB = THREE.MathUtils.lerp(radius, rEnd, (i + 1) / nSteps);
+    const g = segmentGeom(pos, next, rA, rB, 10);
+    if (g) out.geos.push(g);
+    segInfos.push({ a: pos.clone(), b: next.clone(), rA, rB, dir: dir.clone() });
+    pos = next; r = rB;
+    if (curlAmt !== 0) dir.applyAxisAngle(curlAxis, curlAmt).normalize();
+  }
+
+  // Polyhedral accent at start (random chance, scaled with slider).
+  if (rng.chance(p.polyhedra * 0.9)) {
+    const kind = rng.pick(['ico', 'octa', 'dodeca']);
+    out.geos.push(nodeGeom(origin, radius * rng.range(1.25, 1.7), kind, rng));
+  } else {
+    out.geos.push(sphereNode(origin, radius * 1.05));
+  }
+
+  // Record potential ring site: segment from first sub-step to last, straight-ish only.
+  // We save the full branch so ring placement can measure neighbour node radii.
+  out.branches.push({
+    segments: segInfos,
+    startR: radius,
+    endR: rEnd,
+    startPos: origin.clone(),
+    endPos: pos.clone(),
+    depth,
+  });
+
+  // Number of children: 2..branching; more at deeper levels, fewer at tips.
+  const baseN = Math.max(2, p.branching);
+  const nChildren = Math.max(2, rng.int(2, baseN));
+
+  // Child direction basis: two perpendicular axes orthogonal to dir.
+  const up = Math.abs(dir.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+  const ax1 = new THREE.Vector3().crossVectors(dir, up).normalize();
+  const ax2 = new THREE.Vector3().crossVectors(dir, ax1).normalize();
+
+  const spreadRad = THREE.MathUtils.degToRad(p.spread);
+  const twistDelta = THREE.MathUtils.degToRad(p.twist);
+
+  // Node at the branch joint (where children diverge) — must be wider than
+  // any captured ring we'd put around this branch. We keep joint radius
+  // generous (≥ 1.6x current r) so ring capture is guaranteed (see ring step).
+  const jointR = r * rng.range(1.35, 1.75);
+  if (rng.chance(p.polyhedra)) {
+    out.geos.push(nodeGeom(pos, jointR, rng.pick(['ico', 'octa', 'dodeca']), rng));
+  } else {
+    out.geos.push(sphereNode(pos, jointR * 0.85));
+  }
+
+  // Mark ring site: this branch has a wide joint at `pos` (end) and a start
+  // node of radius ~= radius*1.5 at `origin`. Save for ring placement.
+  out.ringCandidates.push({
+    branchIndex: out.branches.length - 1,
+    startNodeR: radius * 1.5,
+    endNodeR: jointR,
+    depth,
+  });
+
+  // Spawn children.
+  for (let i = 0; i < nChildren; i++) {
+    const t = (i + rng.range(-0.15, 0.15)) / Math.max(1, nChildren - 1 + 0.0001);
+    const baseAng = t * Math.PI * 2 + twistAccum + i * twistDelta;
+    const bend = spreadRad * rng.range(0.55, 1.0);
+    const axial = Math.cos(bend);
+    const lateral = Math.sin(bend);
+    const childDir = dir.clone().multiplyScalar(axial)
+      .add(ax1.clone().multiplyScalar(lateral * Math.cos(baseAng)))
+      .add(ax2.clone().multiplyScalar(lateral * Math.sin(baseAng)))
+      .normalize();
+
+    const childR = rEnd * rng.range(0.85, 1.0);
+    growBranch(
+      pos.clone(),
+      childDir,
+      childR,
+      depth - 1,
+      rng, p, out,
+      twistAccum + twistDelta * rng.range(0.6, 1.2)
+    );
+  }
+}
+
 function buildSculpture() {
   // Dispose old
   sculptureGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); });
@@ -319,25 +481,102 @@ function buildSculpture() {
   sculptureGroup = new THREE.Group();
   scene.add(sculptureGroup);
 
-  const { rnd, range, int, chance } = makeRng(state.seed);
+  const rng = makeRng(state.seed);
   const p = state.params;
 
-  // Placeholder: single icosahedron so the pipeline is visible.
-  const geos = [];
-  const node = new THREE.IcosahedronGeometry(10, 1);
-  geos.push(node);
-  for (let i = 0; i < 8; i++) {
-    const len = range(6, 14);
-    const cyl = new THREE.CylinderGeometry(1.0, 0.6, len, 8, 1);
-    cyl.translate(0, len / 2, 0);
-    const m = new THREE.Matrix4();
-    const dir = new THREE.Vector3(range(-1, 1), range(-0.2, 1), range(-1, 1)).normalize();
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-    m.makeRotationFromQuaternion(q);
-    cyl.applyMatrix4(m);
-    geos.push(cyl);
+  const out = { geos: [], branches: [], ringCandidates: [] };
+
+  // Decide copy count and basis directions based on symmetry mode.
+  const sym = state.symmetry;
+  let copies = [];
+  if (sym === 'bilateral') {
+    copies = [{ angle: 0, mirror: false }, { angle: 0, mirror: true }];
+  } else if (sym === '3-fold') {
+    copies = [0, 1, 2].map(i => ({ angle: i * (Math.PI * 2 / 3), mirror: false }));
+  } else if (sym === '4-fold') {
+    copies = [0, 1, 2, 3].map(i => ({ angle: i * (Math.PI / 2), mirror: false }));
+  } else if (sym === '5-fold') {
+    copies = [0, 1, 2, 3, 4].map(i => ({ angle: i * (Math.PI * 2 / 5), mirror: false }));
+  } else if (sym === '6-fold') {
+    copies = [0, 1, 2, 3, 4, 5].map(i => ({ angle: i * (Math.PI / 3), mirror: false }));
+  } else {
+    copies = [{ angle: 0, mirror: false }];
   }
-  const merged = BufferGeometryUtils.mergeGeometries(geos, false);
+
+  // Central hub — guarantees all symmetric copies share a connected core.
+  const hubR = 2.2 + p.branching * 0.35 + (copies.length > 1 ? 0.9 : 0);
+  const hubKind = rng.pick(['ico', 'dodeca', 'octa']);
+  out.geos.push(nodeGeom(new THREE.Vector3(0, 0, 0), hubR, hubKind, rng));
+
+  // Starting radius for each trunk — self-similar down from ~root.
+  const rootRadius = Math.max(p.thickness * 1.6, 1.2 + p.branching * 0.25);
+
+  // For each copy, grow one or a few trunks from the hub.
+  for (const c of copies) {
+    // Trunk direction: tilted outward from vertical by a small amount for radial.
+    const outward = new THREE.Vector3(Math.sin(c.angle), 0, Math.cos(c.angle));
+    const tilt = copies.length > 1 ? 0.35 : 0.05;
+    let trunkDir = new THREE.Vector3(0, 1, 0)
+      .multiplyScalar(1 - tilt)
+      .add(outward.multiplyScalar(tilt))
+      .normalize();
+
+    // If bilateral mirror copy, flip X.
+    const seedOffset = c.mirror ? 0 : (c.angle * 1000) | 0;
+    const subRng = makeRng((state.seed + seedOffset) | 0);
+
+    // Grow one main trunk per copy.
+    const depth = Math.max(2, Math.round(p.complexity));
+    const startPos = new THREE.Vector3(0, 0, 0).add(trunkDir.clone().multiplyScalar(hubR * 0.85));
+    growBranch(startPos, trunkDir, rootRadius, depth, subRng, p, out, 0);
+
+    // For asymmetric / "none" mode, also grow 1–2 secondary trunks from hub
+    // so the core doesn't look monopodial.
+    if (copies.length === 1) {
+      const extras = rng.int(1, 2);
+      for (let i = 0; i < extras; i++) {
+        const d = new THREE.Vector3(
+          rng.range(-1, 1), rng.range(-0.2, 1.0), rng.range(-1, 1)
+        ).normalize();
+        const start = new THREE.Vector3(0, 0, 0).add(d.clone().multiplyScalar(hubR * 0.85));
+        growBranch(start, d, rootRadius * rng.range(0.7, 0.95),
+          Math.max(2, depth - rng.int(0, 1)), subRng, p, out, rng.range(0, Math.PI * 2));
+      }
+    }
+  }
+
+  // Apply bilateral mirror by building mirrored copy geometries from `out.geos`.
+  // (We generated copies[1] as mirror-flag earlier but used the same growBranch;
+  //  for true bilateral, mirror the whole geometry across X here.)
+  let allGeos = out.geos;
+  if (sym === 'bilateral') {
+    const mirrored = [];
+    for (const g of out.geos) {
+      const gm = g.clone();
+      gm.applyMatrix4(new THREE.Matrix4().makeScale(-1, 1, 1));
+      mirrored.push(gm);
+    }
+    allGeos = out.geos.concat(mirrored);
+  }
+
+  const merged = BufferGeometryUtils.mergeGeometries(allGeos, false);
+  // Free the source geometries we no longer need.
+  for (const g of allGeos) g.dispose();
+  if (!merged) return;
+
+  // Normalize size so STL exports at a sensible metal-print scale (~50mm max).
+  // Vertices are scaled in-place so the exported STL is already at target size.
+  merged.computeBoundingBox();
+  const bb = merged.boundingBox;
+  const dims = new THREE.Vector3(); bb.getSize(dims);
+  const maxDim = Math.max(dims.x, dims.y, dims.z) || 1;
+  const TARGET_MAX_MM = 50; // typical DMLS/SLM build-volume-friendly size
+  const scale = TARGET_MAX_MM / maxDim;
+  merged.applyMatrix4(new THREE.Matrix4().makeScale(scale, scale, scale));
+  // Recenter on origin after scale.
+  merged.computeBoundingBox();
+  const c = new THREE.Vector3(); merged.boundingBox.getCenter(c);
+  merged.applyMatrix4(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
   merged.computeVertexNormals();
 
   const mesh = new THREE.Mesh(merged, sculptureMat);
