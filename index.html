@@ -183,7 +183,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
 /* =========================================================================
    VERSION — bump on every commit
    ========================================================================= */
-const VERSION = 'v0.3.0';
+const VERSION = 'v0.4.0';
 document.getElementById('versionBadge').textContent = VERSION;
 
 /* =========================================================================
@@ -228,8 +228,11 @@ const SYMMETRY_MODES = ['none', 'bilateral', '3-fold', '4-fold', '5-fold', '6-fo
 /* =========================================================================
    State
    ========================================================================= */
+// Curated default seed that produces a pleasant first render.
+const DEFAULT_SEED = 0x5C4FE;
+
 const state = {
-  seed: Math.floor(Math.random() * 1_000_000),
+  seed: DEFAULT_SEED,
   symmetry: 'none',
   params: Object.fromEntries(PARAM_DEFS.map(p => [p.key, p.def])),
 };
@@ -715,7 +718,7 @@ function buildControls() {
     b.addEventListener('click', () => {
       state.symmetry = m;
       [...symGrid.children].forEach(c => c.classList.toggle('on', c.textContent === m));
-      buildSculpture();
+      scheduleRebuild('generating…');
     });
     symGrid.appendChild(b);
   }
@@ -737,7 +740,7 @@ function buildControls() {
       state.params[pd.key] = parseFloat(input.value);
       val.textContent = fmt(state.params[pd.key], pd.step);
     });
-    input.addEventListener('change', () => buildSculpture());
+    input.addEventListener('change', () => scheduleRebuild('generating…'));
     controlsEl.appendChild(div);
   }
 }
@@ -758,6 +761,12 @@ function flash(msg) {
 }
 
 /* Buttons */
+// Schedule a rebuild after a short yield so the "generating…" flash paints.
+function scheduleRebuild(msg) {
+  flash(msg);
+  requestAnimationFrame(() => requestAnimationFrame(() => buildSculpture()));
+}
+
 document.getElementById('btnNew').addEventListener('click', () => {
   state.seed = Math.floor(Math.random() * 1_000_000);
   // Roll random slider values too
@@ -769,15 +778,14 @@ document.getElementById('btnNew').addEventListener('click', () => {
   // Bias towards asymmetric
   if (Math.random() < 0.55) state.symmetry = 'none';
   buildControls();
-  buildSculpture();
-  flash('new creature');
+  scheduleRebuild('new creature…');
 });
 document.getElementById('btnReset').addEventListener('click', () => {
+  state.seed = DEFAULT_SEED;
   for (const pd of PARAM_DEFS) state.params[pd.key] = pd.def;
   state.symmetry = 'none';
   buildControls();
-  buildSculpture();
-  flash('reset');
+  scheduleRebuild('reset');
 });
 document.getElementById('btnDownload').addEventListener('click', downloadSTL);
 
@@ -790,6 +798,11 @@ document.getElementById('sheetHandle').addEventListener('click', () => {
 /* Init */
 buildControls();
 buildSculpture();
+
+// On narrow screens, start the panel collapsed so the sculpture is primary.
+if (window.matchMedia('(max-width: 760px)').matches) {
+  panel.classList.add('collapsed');
+}
 </script>
 </body>
 </html>
