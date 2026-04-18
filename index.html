@@ -183,7 +183,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
 /* =========================================================================
    VERSION — bump on every commit
    ========================================================================= */
-const VERSION = 'v0.4.0';
+const VERSION = 'v0.4.1';
 document.getElementById('versionBadge').textContent = VERSION;
 
 /* =========================================================================
@@ -381,6 +381,26 @@ function ringGeom(pos, axis, rInner, rTube, rng) {
 // that later ring-placement code can read to decide where captured rings are safe.
 // Cap total branches to keep generation snappy on iPhone.
 const MAX_BRANCHES = 1400;
+
+// Reverse triangle winding on an indexed (or non-indexed) BufferGeometry.
+// Needed after a negative-determinant transform like scale(-1,1,1).
+function reverseWinding(geom) {
+  if (geom.index) {
+    const idx = geom.index.array;
+    for (let i = 0; i < idx.length; i += 3) {
+      const t = idx[i]; idx[i] = idx[i + 2]; idx[i + 2] = t;
+    }
+    geom.index.needsUpdate = true;
+  } else {
+    const pos = geom.attributes.position.array;
+    for (let i = 0; i < pos.length; i += 9) {
+      for (let k = 0; k < 3; k++) {
+        const a = pos[i + k]; pos[i + k] = pos[i + 6 + k]; pos[i + 6 + k] = a;
+      }
+    }
+    geom.attributes.position.needsUpdate = true;
+  }
+}
 
 function growBranch(origin, direction, radius, depth, rng, p, out, twistAccum) {
   if (out.branches.length >= MAX_BRANCHES) return;
@@ -632,6 +652,7 @@ function buildSculpture() {
     for (const g of out.geos) {
       const gm = g.clone();
       gm.applyMatrix4(new THREE.Matrix4().makeScale(-1, 1, 1));
+      reverseWinding(gm); // negative-scale flips triangle winding; restore it
       mirrored.push(gm);
     }
     allGeos = out.geos.concat(mirrored);
