@@ -183,7 +183,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
 /* =========================================================================
    VERSION — bump on every commit
    ========================================================================= */
-const VERSION = 'v0.2.0';
+const VERSION = 'v0.3.0';
 document.getElementById('versionBadge').textContent = VERSION;
 
 /* =========================================================================
@@ -352,6 +352,23 @@ function nodeGeom(pos, radius, kind, rng) {
 // Smooth organic blob (sphere) used to soften joints when desired.
 function sphereNode(pos, radius) {
   const g = new THREE.SphereGeometry(radius, 14, 10);
+  g.translate(pos.x, pos.y, pos.z);
+  return g;
+}
+
+// Torus (ring) centered at `pos`, axis along `axis`. `rInner` is the hole
+// radius (clearance from the branch). `rTube` is the wire thickness.
+function ringGeom(pos, axis, rInner, rTube, rng) {
+  // TorusGeometry(radius, tube, radialSegs, tubularSegs)
+  // radius = center-line radius = rInner + rTube
+  const radius = rInner + rTube;
+  const g = new THREE.TorusGeometry(radius, rTube, 10, 28);
+  // Default torus axis is +Z; rotate so axis matches given vector.
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis.clone().normalize());
+  g.applyQuaternion(q);
+  // Small random roll around ring axis so rings don't all align.
+  const roll = rng.range(0, Math.PI);
+  g.applyQuaternion(new THREE.Quaternion().setFromAxisAngle(axis.clone().normalize(), roll));
   g.translate(pos.x, pos.y, pos.z);
   return g;
 }
@@ -543,6 +560,64 @@ function buildSculpture() {
           Math.max(2, depth - rng.int(0, 1)), subRng, p, out, rng.range(0, Math.PI * 2));
       }
     }
+  }
+
+  // =======================================================================
+  // CAPTURED RING PASS — mechanically interlocked loops
+  //
+  // For each candidate branch, with probability tied to p.rings, we place a
+  // torus around a chosen sub-segment. To GUARANTEE the ring is captured
+  // (can't slide off in either direction), we flank the ring with two
+  // polyhedral "stopper" nodes on the same sub-segment whose radii exceed
+  // the ring's inner radius. Stoppers overlap the segment (topologically
+  // connected to the rest of the mesh), and the ring is geometrically
+  // trapped between them.
+  // =======================================================================
+  const ringProb = p.rings;
+  for (const cand of out.ringCandidates) {
+    if (!rng.chance(ringProb)) continue;
+    if (cand.depth <= 1) continue; // skip tips
+    const branch = out.branches[cand.branchIndex];
+    if (!branch || branch.segments.length === 0) continue;
+
+    // Pick a sub-segment with direction close to the branch's mean direction
+    // so the ring axis is well-defined (straight passage).
+    const segs = branch.segments;
+    const si = Math.min(segs.length - 1, Math.max(0, Math.floor(segs.length * 0.45)));
+    const sub = segs[si];
+
+    // Compute the radius of the branch at the ring midpoint.
+    const rMid = (sub.rA + sub.rB) * 0.5;
+
+    // Ring sizing.
+    const innerR = rMid * 1.35;            // clearance from branch
+    const tubeR = Math.max(rMid * 0.32, p.thickness * 0.35);
+
+    // Stopper radii: must exceed innerR so the ring is captured.
+    const stopperR = innerR * 1.22;
+
+    // Positions along the sub-segment.
+    const dir = sub.b.clone().sub(sub.a).normalize();
+    const len = sub.a.distanceTo(sub.b);
+    const posMid = sub.a.clone().add(dir.clone().multiplyScalar(len * 0.5));
+    const posA = sub.a.clone().add(dir.clone().multiplyScalar(Math.max(stopperR * 0.9, len * 0.12)));
+    const posB = sub.b.clone().sub(dir.clone().multiplyScalar(Math.max(stopperR * 0.9, len * 0.12)));
+
+    // Only place the ring if stoppers fit inside the sub-segment with room
+    // for the ring tube between them. Guarantees physical capture.
+    const gapNeeded = tubeR * 2 + stopperR * 0.4;
+    if (posA.distanceTo(posB) < gapNeeded) continue;
+
+    // Stopper nodes — polyhedra of radius > innerR. These overlap the
+    // underlying branch segment (which passes through them), so they are
+    // topologically part of the main sculpture.
+    const kindA = rng.pick(['ico', 'octa', 'dodeca']);
+    const kindB = rng.pick(['ico', 'octa', 'dodeca']);
+    out.geos.push(nodeGeom(posA, stopperR, kindA, rng));
+    out.geos.push(nodeGeom(posB, stopperR, kindB, rng));
+
+    // The captured ring itself — not connected, but trapped between stoppers.
+    out.geos.push(ringGeom(posMid, dir, innerR, tubeR, rng));
   }
 
   // Apply bilateral mirror by building mirrored copy geometries from `out.geos`.
